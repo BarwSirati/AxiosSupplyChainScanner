@@ -1,19 +1,10 @@
 param(
-  [string]$TargetPath = "."
+  [string]$TargetPath = ".",
+  [switch]$AllProjects,
+  [string[]]$Roots
 )
 
 $ErrorActionPreference = "SilentlyContinue"
-
-$resolved = Resolve-Path -Path $TargetPath
-if (-not $resolved) {
-  Write-Host "[ERROR] Target directory not found: $TargetPath"
-  exit 3
-}
-
-$TargetPath = $resolved.Path
-$hasPotential = $false
-$hasCompromised = $false
-$notes = New-Object System.Collections.Generic.List[string]
 
 function Write-Info {
   param([string]$Message)
@@ -35,17 +26,118 @@ function Write-Bad {
   Write-Host $Message -ForegroundColor Red
 }
 
-function Add-Potential {
-  param([string]$Message)
-  $script:hasPotential = $true
-  [void]$script:notes.Add("POTENTIALLY AFFECTED: $Message")
+if ($AllProjects) {
+  $scriptPath = $MyInvocation.MyCommand.Path
+
+  $runningOnWindows = $false
+  if ($PSVersionTable.PSEdition -eq "Desktop") {
+    $runningOnWindows = $true
+  }
+  else {
+    $runningOnWindows = [bool]$IsWindows
+  }
+
+  if (-not $Roots -or $Roots.Count -eq 0) {
+    if ($runningOnWindows) {
+      $Roots = Get-PSDrive -PSProvider FileSystem | ForEach-Object { $_.Root }
+    }
+    else {
+      $Roots = @("/")
+    }
+  }
+
+  Write-Info "[*] Axios Machine-Wide Node Scanner"
+  Write-Info "[*] Roots: $($Roots -join ', ')"
+
+  $projectSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+
+  foreach ($root in $Roots) {
+    if (-not (Test-Path $root -PathType Container)) {
+      Write-Warn "[-] Skipping missing root: $root"
+      continue
+    }
+
+    Write-Info "[*] Discovering Node projects under: $root"
+
+    $packageFiles = Get-ChildItem -Path $root -Recurse -File -Filter "package.json" -ErrorAction SilentlyContinue |
+      Where-Object { $_.FullName -notmatch '[\\/](node_modules|\.git|\.cache)([\\/]|$)' }
+
+    foreach ($file in $packageFiles) {
+      [void]$projectSet.Add($file.DirectoryName)
+    }
+  }
+
+  $projects = $projectSet | Sort-Object
+  $totalProjects = $projects.Count
+
+  if ($totalProjects -eq 0) {
+    Write-Warn "[!] No Node projects were found."
+    exit 0
+  }
+
+  Write-Info "[*] Found $totalProjects project(s). Starting scan..."
+
+  $cleanCount = 0
+  $potentialCount = 0
+  $compromisedCount = 0
+  $errorCount = 0
+  $index = 0
+
+  foreach ($projectDir in $projects) {
+    $index++
+    Write-Info ""
+    Write-Info "[*] ($index/$totalProjects) Scanning: $projectDir"
+
+    & $scriptPath -TargetPath $projectDir
+    $scanExit = $LASTEXITCODE
+
+    switch ($scanExit) {
+      0 { $cleanCount++ }
+      1 { $potentialCount++ }
+      2 { $compromisedCount++ }
+      default { $errorCount++ }
+    }
+  }
+
+  Write-Info ""
+  Write-Info "===== MACHINE SUMMARY ====="
+  Write-Ok "[OK] CLEAN projects: $cleanCount"
+  Write-Warn "[!] POTENTIALLY AFFECTED projects: $potentialCount"
+  Write-Bad "[!!] COMPROMISED projects: $compromisedCount"
+
+  if ($errorCount -gt 0) {
+    Write-Bad "[ERROR] Scan errors: $errorCount"
+  }
+
+  if ($compromisedCount -gt 0) {
+    Write-Bad "FINAL STATUS: COMPROMISED"
+    exit 2
+  }
+
+  if ($potentialCount -gt 0) {
+    Write-Warn "FINAL STATUS: POTENTIALLY AFFECTED"
+    exit 1
+  }
+
+  if ($errorCount -gt 0) {
+    Write-Bad "FINAL STATUS: INCOMPLETE (ERRORS)"
+    exit 3
+  }
+
+  Write-Ok "FINAL STATUS: CLEAN"
+  exit 0
 }
 
-function Add-Compromised {
-  param([string]$Message)
-  $script:hasCompromised = $true
-  [void]$script:notes.Add("COMPROMISED: $Message")
+$resolved = Resolve-Path -Path $TargetPath
+if (-not $resolved) {
+  Write-Bad "[ERROR] Target directory not found: $TargetPath"
+  exit 3
 }
+
+$TargetPath = $resolved.Path
+$hasPotential = $false
+$hasCompromised = $false
+$notes = New-Object System.Collections.Generic.List[string]
 
 Write-Info "[*] Axios Supply-Chain Scanner"
 Write-Info "[*] Target: $TargetPath"
@@ -55,7 +147,8 @@ $npm = Get-Command npm -ErrorAction SilentlyContinue
 if ($npm -and (Test-Path (Join-Path $TargetPath "package.json"))) {
   $npmOutput = & npm list axios --all 2>$null
   if ($npmOutput -match 'axios@(1\.14\.1|0\.30\.4)\b') {
-    Add-Potential "npm dependency tree contains axios@1.14.1 or axios@0.30.4"
+    $hasPotential = $true
+    [void]$notes.Add("POTENTIALLY AFFECTED: npm dependency tree contains axios@1.14.1 or axios@0.30.4")
   }
 }
 else {
@@ -80,13 +173,15 @@ foreach ($lockfile in $lockfiles) {
     }
 
     if ($matched) {
-      Add-Potential "suspicious axios version found in lockfile: $($lockfile.FullName)"
+      $hasPotential = $true
+      [void]$notes.Add("POTENTIALLY AFFECTED: suspicious axios version found in lockfile: $($lockfile.FullName)")
     }
   }
   else {
     $content = Get-Content -Path $lockfile.FullName -Raw -ErrorAction SilentlyContinue
     if ($content -match 'axios.*(1\.14\.1|0\.30\.4)|(1\.14\.1|0\.30\.4).*axios') {
-      Add-Potential "suspicious axios version found in lockfile: $($lockfile.FullName)"
+      $hasPotential = $true
+      [void]$notes.Add("POTENTIALLY AFFECTED: suspicious axios version found in lockfile: $($lockfile.FullName)")
     }
   }
 }
@@ -96,7 +191,8 @@ $dropperDirs = Get-ChildItem -Path $TargetPath -Recurse -Directory -Filter "plai
   Where-Object { $_.FullName -match '[\\/]node_modules[\\/]plain-crypto-js$' }
 
 foreach ($dir in $dropperDirs) {
-  Add-Potential "dropper directory present: $($dir.FullName)"
+  $hasPotential = $true
+  [void]$notes.Add("POTENTIALLY AFFECTED: dropper directory present: $($dir.FullName)")
 }
 
 # 3) Check for OS-specific RAT artifacts.
@@ -115,11 +211,13 @@ else {
 }
 
 if ($runningOnMacOS -and (Test-Path "/Library/Caches/com.apple.act.mond")) {
-  Add-Compromised "RAT artifact exists: /Library/Caches/com.apple.act.mond"
+  $hasCompromised = $true
+  [void]$notes.Add("COMPROMISED: RAT artifact exists: /Library/Caches/com.apple.act.mond")
 }
 
 if ($runningOnLinux -and (Test-Path "/tmp/ld.py")) {
-  Add-Compromised "RAT artifact exists: /tmp/ld.py"
+  $hasCompromised = $true
+  [void]$notes.Add("COMPROMISED: RAT artifact exists: /tmp/ld.py")
 }
 
 if ($runningOnWindows) {
@@ -130,7 +228,8 @@ if ($runningOnWindows) {
 
   $wtPath = Join-Path $programData "wt.exe"
   if (Test-Path $wtPath) {
-    Add-Compromised "RAT artifact exists: $wtPath"
+    $hasCompromised = $true
+    [void]$notes.Add("COMPROMISED: RAT artifact exists: $wtPath")
   }
 }
 

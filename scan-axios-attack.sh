@@ -2,21 +2,56 @@
 
 set -u
 
-TARGET_DIR="${1:-.}"
+SCRIPT_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/$(basename "${BASH_SOURCE[0]}")"
+ALL_MODE=0
+POSITIONAL=()
 
-if [ ! -d "$TARGET_DIR" ]; then
-  echo "[ERROR] Target directory not found: $TARGET_DIR"
-  exit 3
+print_usage() {
+  cat <<'USAGE'
+Usage:
+  ./scan-axios-attack.sh [TARGET_DIR]
+  ./scan-axios-attack.sh --all [ROOT ...]
+
+Modes:
+  default       Scan a single project path (default: current directory).
+  --all         Discover all Node projects and scan each one.
+
+Examples:
+  ./scan-axios-attack.sh
+  ./scan-axios-attack.sh /path/to/project
+  ./scan-axios-attack.sh --all
+  ./scan-axios-attack.sh --all /Users /opt
+USAGE
+}
+
+for arg in "$@"; do
+  case "$arg" in
+    --all)
+      ALL_MODE=1
+      ;;
+    -h|--help)
+      print_usage
+      exit 0
+      ;;
+    *)
+      POSITIONAL[${#POSITIONAL[@]}]="$arg"
+      ;;
+  esac
+done
+
+if [ "$ALL_MODE" -eq 1 ]; then
+  ROOTS=("${POSITIONAL[@]}")
+  if [ ${#ROOTS[@]} -eq 0 ]; then
+    ROOTS=("/")
+  fi
+else
+  if [ ${#POSITIONAL[@]} -gt 1 ]; then
+    echo "[ERROR] Too many arguments for single-project mode. Use --all for multi-root scan."
+    print_usage
+    exit 3
+  fi
+  TARGET_DIR="${POSITIONAL[0]:-.}"
 fi
-
-if ! TARGET_DIR="$(cd "$TARGET_DIR" 2>/dev/null && pwd)"; then
-  echo "[ERROR] Could not resolve target directory: $TARGET_DIR"
-  exit 3
-fi
-
-HAS_POTENTIAL=0
-HAS_COMPROMISED=0
-NOTES=()
 
 USE_COLOR=0
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-}" != "dumb" ]; then
@@ -52,6 +87,130 @@ print_warn() {
 print_bad() {
   printf "%b%s%b\n" "$C_BAD" "$1" "$C_RESET"
 }
+
+run_all_mode() {
+  local roots=("$@")
+  local projects_tmp
+  local projects_tmp_sorted
+  local total_projects
+  local clean_count
+  local potential_count
+  local compromised_count
+  local error_count
+  local index
+
+  projects_tmp="$(mktemp)"
+  projects_tmp_sorted="${projects_tmp}.sorted"
+  trap "rm -f \"$projects_tmp\" \"$projects_tmp_sorted\"" EXIT
+
+  print_info "[*] Axios Machine-Wide Node Scanner"
+  print_info "[*] Roots: ${roots[*]}"
+
+  for root in "${roots[@]}"; do
+    if [ ! -d "$root" ]; then
+      print_warn "[-] Skipping missing root: $root"
+      continue
+    fi
+
+    print_info "[*] Discovering Node projects under: $root"
+    find "$root" \
+      \( -type d \( -name node_modules -o -name .git -o -name .cache \) -prune \) -o \
+      \( -type f -name package.json -print \) 2>/dev/null |
+      while IFS= read -r package_file; do
+        dirname "$package_file"
+      done >> "$projects_tmp"
+  done
+
+  if [ ! -s "$projects_tmp" ]; then
+    print_warn "[!] No Node projects were found."
+    return 0
+  fi
+
+  sort -u "$projects_tmp" > "$projects_tmp_sorted"
+  mv "$projects_tmp_sorted" "$projects_tmp"
+
+  total_projects="$(wc -l < "$projects_tmp" | tr -d ' ')"
+  print_info "[*] Found $total_projects project(s). Starting scan..."
+
+  clean_count=0
+  potential_count=0
+  compromised_count=0
+  error_count=0
+  index=0
+
+  while IFS= read -r project_dir; do
+    [ -z "$project_dir" ] && continue
+
+    index=$((index + 1))
+    print_info ""
+    print_info "[*] ($index/$total_projects) Scanning: $project_dir"
+
+    "$SCRIPT_PATH" "$project_dir"
+    scan_exit=$?
+
+    case "$scan_exit" in
+      0)
+        clean_count=$((clean_count + 1))
+        ;;
+      1)
+        potential_count=$((potential_count + 1))
+        ;;
+      2)
+        compromised_count=$((compromised_count + 1))
+        ;;
+      *)
+        error_count=$((error_count + 1))
+        ;;
+    esac
+  done < "$projects_tmp"
+
+  print_info ""
+  print_info "===== MACHINE SUMMARY ====="
+  print_ok "[OK] CLEAN projects: $clean_count"
+  print_warn "[!] POTENTIALLY AFFECTED projects: $potential_count"
+  print_bad "[!!] COMPROMISED projects: $compromised_count"
+
+  if [ "$error_count" -gt 0 ]; then
+    print_bad "[ERROR] Scan errors: $error_count"
+  fi
+
+  if [ "$compromised_count" -gt 0 ]; then
+    print_bad "FINAL STATUS: COMPROMISED"
+    return 2
+  fi
+
+  if [ "$potential_count" -gt 0 ]; then
+    print_warn "FINAL STATUS: POTENTIALLY AFFECTED"
+    return 1
+  fi
+
+  if [ "$error_count" -gt 0 ]; then
+    print_bad "FINAL STATUS: INCOMPLETE (ERRORS)"
+    return 3
+  fi
+
+  print_ok "FINAL STATUS: CLEAN"
+  return 0
+}
+
+if [ "$ALL_MODE" -eq 1 ]; then
+  run_all_mode "${ROOTS[@]}"
+  exit $?
+fi
+
+if [ ! -d "$TARGET_DIR" ]; then
+  print_bad "[ERROR] Target directory not found: $TARGET_DIR"
+  exit 3
+fi
+
+if ! TARGET_DIR="$(cd "$TARGET_DIR" 2>/dev/null && pwd)"; then
+  print_bad "[ERROR] Could not resolve target directory: $TARGET_DIR"
+  exit 3
+fi
+
+HAS_POTENTIAL=0
+HAS_COMPROMISED=0
+NOTES=()
 
 add_note() {
   NOTES[${#NOTES[@]}]="$1"
