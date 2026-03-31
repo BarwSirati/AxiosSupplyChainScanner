@@ -18,6 +18,41 @@ HAS_POTENTIAL=0
 HAS_COMPROMISED=0
 NOTES=()
 
+USE_COLOR=0
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-}" != "dumb" ]; then
+  USE_COLOR=1
+fi
+
+if [ "$USE_COLOR" -eq 1 ]; then
+  C_RESET=$'\033[0m'
+  C_INFO=$'\033[36m'
+  C_OK=$'\033[32m'
+  C_WARN=$'\033[33m'
+  C_BAD=$'\033[31m'
+else
+  C_RESET=''
+  C_INFO=''
+  C_OK=''
+  C_WARN=''
+  C_BAD=''
+fi
+
+print_info() {
+  printf "%b%s%b\n" "$C_INFO" "$1" "$C_RESET"
+}
+
+print_ok() {
+  printf "%b%s%b\n" "$C_OK" "$1" "$C_RESET"
+}
+
+print_warn() {
+  printf "%b%s%b\n" "$C_WARN" "$1" "$C_RESET"
+}
+
+print_bad() {
+  printf "%b%s%b\n" "$C_BAD" "$1" "$C_RESET"
+}
+
 add_note() {
   NOTES[${#NOTES[@]}]="$1"
 }
@@ -32,8 +67,8 @@ mark_compromised() {
   add_note "COMPROMISED: $1"
 }
 
-echo "[*] Axios Supply-Chain Scanner"
-echo "[*] Target: $TARGET_DIR"
+print_info "[*] Axios Supply-Chain Scanner"
+print_info "[*] Target: $TARGET_DIR"
 
 # 1) Check dependency tree (if npm is available and this looks like a Node project).
 if command -v npm >/dev/null 2>&1 && [ -f "$TARGET_DIR/package.json" ]; then
@@ -42,7 +77,7 @@ if command -v npm >/dev/null 2>&1 && [ -f "$TARGET_DIR/package.json" ]; then
     mark_potential "npm dependency tree contains axios@1.14.1 or axios@0.30.4"
   fi
 else
-  echo "[-] npm tree check skipped (npm missing or package.json not found in target root)"
+  print_warn "[-] npm tree check skipped (npm missing or package.json not found in target root)"
 fi
 
 # 1) Check lockfiles for vulnerable versions.
@@ -91,31 +126,31 @@ case "$OS_NAME" in
 esac
 
 if [ ${#NOTES[@]} -eq 0 ]; then
-  echo "[OK] No indicators found."
+  print_ok "[OK] No indicators found."
 fi
 
 if [ "${#NOTES[@]}" -gt 0 ]; then
   for note in "${NOTES[@]}"; do
     case "$note" in
       COMPROMISED:*)
-        echo "[!!] $note"
+        print_bad "[!!] $note"
         ;;
       *)
-        echo "[!] $note"
+        print_warn "[!] $note"
         ;;
     esac
   done
 fi
 
 if [ "$HAS_COMPROMISED" -eq 1 ]; then
-  echo "FINAL STATUS: COMPROMISED"
+  print_bad "FINAL STATUS: COMPROMISED"
   exit 2
 fi
 
 if [ "$HAS_POTENTIAL" -eq 1 ]; then
-  echo "FINAL STATUS: POTENTIALLY AFFECTED"
+  print_warn "FINAL STATUS: POTENTIALLY AFFECTED"
   exit 1
 fi
 
-echo "FINAL STATUS: CLEAN"
+print_ok "FINAL STATUS: CLEAN"
 exit 0

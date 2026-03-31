@@ -15,6 +15,26 @@ $hasPotential = $false
 $hasCompromised = $false
 $notes = New-Object System.Collections.Generic.List[string]
 
+function Write-Info {
+  param([string]$Message)
+  Write-Host $Message -ForegroundColor Cyan
+}
+
+function Write-Ok {
+  param([string]$Message)
+  Write-Host $Message -ForegroundColor Green
+}
+
+function Write-Warn {
+  param([string]$Message)
+  Write-Host $Message -ForegroundColor Yellow
+}
+
+function Write-Bad {
+  param([string]$Message)
+  Write-Host $Message -ForegroundColor Red
+}
+
 function Add-Potential {
   param([string]$Message)
   $script:hasPotential = $true
@@ -27,8 +47,8 @@ function Add-Compromised {
   [void]$script:notes.Add("COMPROMISED: $Message")
 }
 
-Write-Host "[*] Axios Supply-Chain Scanner"
-Write-Host "[*] Target: $TargetPath"
+Write-Info "[*] Axios Supply-Chain Scanner"
+Write-Info "[*] Target: $TargetPath"
 
 # 1) Check dependency tree (if npm is available and this looks like a Node project).
 $npm = Get-Command npm -ErrorAction SilentlyContinue
@@ -39,7 +59,7 @@ if ($npm -and (Test-Path (Join-Path $TargetPath "package.json"))) {
   }
 }
 else {
-  Write-Host "[-] npm tree check skipped (npm missing or package.json not found in target root)"
+  Write-Warn "[-] npm tree check skipped (npm missing or package.json not found in target root)"
 }
 
 # 1) Check lockfiles for vulnerable versions.
@@ -115,27 +135,27 @@ if ($runningOnWindows) {
 }
 
 if ($notes.Count -eq 0) {
-  Write-Host "[OK] No indicators found."
+  Write-Ok "[OK] No indicators found."
 }
 
 foreach ($note in $notes) {
   if ($note.StartsWith("COMPROMISED:")) {
-    Write-Host "[!!] $note"
+    Write-Bad "[!!] $note"
   }
   else {
-    Write-Host "[!] $note"
+    Write-Warn "[!] $note"
   }
 }
 
 if ($hasCompromised) {
-  Write-Host "FINAL STATUS: COMPROMISED"
+  Write-Bad "FINAL STATUS: COMPROMISED"
   exit 2
 }
 
 if ($hasPotential) {
-  Write-Host "FINAL STATUS: POTENTIALLY AFFECTED"
+  Write-Warn "FINAL STATUS: POTENTIALLY AFFECTED"
   exit 1
 }
 
-Write-Host "FINAL STATUS: CLEAN"
+Write-Ok "FINAL STATUS: CLEAN"
 exit 0

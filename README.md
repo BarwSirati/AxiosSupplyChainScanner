@@ -1,6 +1,7 @@
 # Axios Attack Scanner
 
-Cross-platform scanner for the axios supply-chain indicators listed in `agents.md`.
+Cross-platform scanner for the axios supply-chain indicators documented by Aikido:
+https://www.aikido.dev/blog/axios-npm-compromised-maintainer-hijacked-rat
 
 ## Files
 
