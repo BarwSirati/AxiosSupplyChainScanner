@@ -7,6 +7,8 @@ https://www.aikido.dev/blog/axios-npm-compromised-maintainer-hijacked-rat
 
 - `scan-axios-attack.sh` for Bash (macOS/Linux, or Git Bash on Windows)
 - `scan-axios-attack.ps1` for PowerShell (Windows PowerShell or PowerShell Core)
+- `scan-all-node-projects.sh` for machine-wide Node project discovery + scan (Bash)
+- `scan-all-node-projects.ps1` for machine-wide Node project discovery + scan (PowerShell)
 
 ## What It Checks
 
@@ -33,6 +35,28 @@ https://www.aikido.dev/blog/axios-npm-compromised-maintainer-hijacked-rat
 ```powershell
 ./scan-axios-attack.ps1
 ./scan-axios-attack.ps1 -TargetPath C:\path\to\project
+```
+
+## Machine-Wide Scan
+
+### Bash
+
+```bash
+# Scan whole machine (default root: /)
+./scan-all-node-projects.sh
+
+# Scan specific roots only
+./scan-all-node-projects.sh /Users /opt /srv
+```
+
+### PowerShell
+
+```powershell
+# Scan whole machine (default: all filesystem drives on Windows, / on Linux/macOS)
+./scan-all-node-projects.ps1
+
+# Scan specific roots only
+./scan-all-node-projects.ps1 -Roots C:\, D:\
 ```
 
 ## Exit Codes
